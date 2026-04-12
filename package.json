@@ -1,0 +1,40 @@
+{
+  "name": "n8n-nodes-opendata-best",
+  "version": "0.1.0",
+  "description": "n8n community node for opendata.best — Government & Business Data API",
+  "keywords": [
+    "n8n-community-node-package"
+  ],
+  "license": "MIT",
+  "main": "dist/nodes/OpenDataBest/OpenDataBest.node.js",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "lint": "tsc --noEmit",
+    "test": "jest",
+    "prepublishOnly": "npm run build"
+  },
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "nodes": [
+      "dist/nodes/OpenDataBest/OpenDataBest.node.js"
+    ],
+    "credentials": [
+      "dist/credentials/OpenDataBestApi.credentials.js"
+    ]
+  },
+  "dependencies": {
+    "n8n-core": "^1.122.18",
+    "n8n-workflow": "^2.13.1"
+  },
+  "devDependencies": {
+    "@types/jest": "^30.0.0",
+    "@types/node": "^25.6.0",
+    "jest": "^30.3.0",
+    "ts-jest": "^29.4.9",
+    "typescript": "^6.0.2"
+  }
+}
