@@ -57,7 +57,7 @@ Use **Search Sources** and **Describe Source** first to find the source id, the 
 
 ## Compatibility
 
-- Built with `@n8n/node-cli` and tested on n8n 1.x and 2.x.
+- Built with `@n8n/node-cli`. Installed and run on self-hosted n8n 1.123 and 3.4 (Docker).
 - No runtime dependencies. The node only makes HTTP requests through n8n's authenticated request helper.
 
 ## Resources
