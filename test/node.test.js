@@ -52,37 +52,40 @@ const CATALOG = {
 	],
 };
 
-const SPEC = {
-	info: { title: 'Filings Data (API-key REST & MCP)' },
-	paths: {
-		'/s/filings-three/v1/filings': {
-			post: {
-				summary: 'Company filings',
-				description: 'One row per filing. Unit price: $0.005000/row.',
-				tags: ['filings-three', 'Finance'],
-				requestBody: {
-					content: {
-						'application/json': {
-							schema: {
-								required: ['companies'],
-								properties: {
-									companies: { type: 'array', items: { type: 'string' }, description: 'Tickers' },
-									dateFrom: { type: 'string', pattern: '^(\\d{4}-\\d{2}-\\d{2})?$' },
-									maxResults: { type: 'integer', default: 10, maximum: 20 },
-								},
-							},
-						},
-					},
-				},
-			},
+const SOURCES = {
+	matches: [
+		{
+			site: 'filings-three',
+			title: 'Filings Data',
+			category: 'Finance',
+			vertical: 'finance',
+			unitPriceMicrousd: 5000,
+			maxRows: 20,
+			endpoints: ['filings', 'financials'],
 		},
-		'/s/filings-three/v1/health': { get: { summary: 'health' } },
-		'/s/filings-three/v1/jobs/{jobId}': { get: { summary: 'job' } },
-		'/s/filings-three/v1/jobs/{jobId}/cancel': { post: { summary: 'cancel' } },
-		'/mcp': { post: { summary: 'mcp' } },
-	},
+	],
+	count: 1,
 };
 
+const SOURCE = {
+	site: 'filings-three',
+	title: 'Filings Data',
+	category: 'Finance',
+	unitPriceMicrousd: 5000,
+	unitPriceUsd: 0.005,
+	maxRows: 20,
+	endpoints: {
+		financials: { summary: 'XBRL financial facts', inputSchema: { type: 'object' } },
+		filings: {
+			summary: 'Company filings',
+			unitPriceMicrousd: 5000,
+			inputSchema: {
+				type: 'object',
+				properties: { companies: { type: 'array', items: { type: 'string' } } },
+			},
+		},
+	},
+};
 test('node is usable as an AI tool and exposes the REST operations', () => {
 	const d = new OpenDataBest().description;
 	assert.equal(d.usableAsTool, true);
@@ -90,6 +93,7 @@ test('node is usable as an AI tool and exposes the REST operations', () => {
 	assert.deepEqual(op.options.map((o) => o.value).sort(), [
 		'collectRows',
 		'describeSource',
+		'getAccountUsage',
 		'getJobResults',
 		'searchSources',
 	]);
@@ -103,81 +107,75 @@ test('credential sends the key as a Bearer token and tests it with a free authen
 	assert.equal(c.test.request.method, 'GET');
 	assert.equal(
 		c.test.request.baseURL + c.test.request.url,
-		'https://ai.opendata.best/s/sec-edgar/v1/health',
+		'https://ai.opendata.best/v1/account/usage',
 	);
 	assert.equal(c.test.rules[0].properties.value, 401);
 	assert.equal(c.properties[0].typeOptions.password, true);
 });
 
 test('no request goes to the MCP endpoint', async () => {
-	const ctx = makeContext({ operation: 'searchSources', query: 'jobs' }, () => CATALOG);
+	const ctx = makeContext({ operation: 'searchSources', query: 'jobs' }, () => SOURCES);
 	await run(ctx);
 	assert.ok(ctx.calls.every((c) => !String(c.url).includes('/mcp')));
 });
 
-test('Search Sources reads the public catalog without the key and matches every query word', async () => {
+test('Search Sources calls GET /v1/sources with the key and returns one item per source', async () => {
 	const ctx = makeContext(
-		{ operation: 'searchSources', query: ' Real Estate ', category: '', limit: 50 },
-		() => CATALOG,
+		{ operation: 'searchSources', query: ' sec filings ', category: '', limit: 50 },
+		() => SOURCES,
 	);
 	const [out] = await run(ctx);
-	assert.deepEqual(
-		out.map((o) => o.json),
-		[
-			{ site: 'homes-two', category: 'real-estate' },
-			{ site: 'real-estate-jobs', category: 'jobs' },
-		],
-	);
-	assert.equal(ctx.calls[0].url, 'https://ai.opendata.best/packs');
-	assert.equal(ctx.calls[0].credName, null);
+	assert.equal(ctx.calls[0].method, 'GET');
+	assert.equal(ctx.calls[0].url, 'https://ai.opendata.best/v1/sources');
+	assert.equal(ctx.calls[0].credName, 'openDataBestApi');
+	assert.deepEqual(ctx.calls[0].qs, { query: 'sec filings', limit: 50 });
+	assert.equal(out.length, 1);
+	assert.equal(out[0].json.site, 'filings-three');
+	assert.equal(out[0].json.unitPriceUsd, 0.005);
+	assert.deepEqual(out[0].json.endpoints, ['filings', 'financials']);
 });
 
-test('Search Sources filters by category, applies the limit and lists all with an empty query', async () => {
-	let [out] = await run(
-		makeContext(
-			{ operation: 'searchSources', query: '', category: 'jobs', limit: 50 },
-			() => CATALOG,
-		),
+test('Search Sources passes the category, caps the limit at 50 and handles no matches', async () => {
+	let ctx = makeContext(
+		{ operation: 'searchSources', query: '', category: 'jobs', limit: 500 },
+		() => SOURCES,
 	);
-	assert.deepEqual(
-		out.map((o) => o.json.site),
-		['jobs-one', 'real-estate-jobs'],
-	);
-	[out] = await run(
-		makeContext({ operation: 'searchSources', query: '', category: '', limit: 2 }, () => CATALOG),
-	);
-	assert.deepEqual(
-		out.map((o) => o.json.site),
-		['filings-three', 'homes-two'],
-	);
-	[out] = await run(
-		makeContext(
-			{ operation: 'searchSources', query: 'nothing-like-this', limit: 50 },
-			() => CATALOG,
-		),
-	);
+	await run(ctx);
+	assert.deepEqual(ctx.calls[0].qs, { category: 'jobs', limit: 50 });
+	ctx = makeContext({ operation: 'searchSources', query: 'nothing', limit: 5 }, () => ({
+		matches: [],
+		count: 0,
+	}));
+	const [out] = await run(ctx);
 	assert.equal(out.length, 0);
 });
 
-test('Describe Source summarizes the source OpenAPI document', async () => {
-	const ctx = makeContext({ operation: 'describeSource', site: 'Filings-Three' }, () => SPEC);
+test('Describe Source returns the source description from GET /v1/sources/{site}', async () => {
+	const ctx = makeContext({ operation: 'describeSource', site: 'Filings-Three' }, () => SOURCE);
 	const [out] = await run(ctx);
-	assert.equal(ctx.calls[0].url, 'https://ai.opendata.best/s/filings-three/openapi.json');
+	assert.equal(ctx.calls[0].url, 'https://ai.opendata.best/v1/sources/filings-three');
 	assert.equal(ctx.calls[0].method, 'GET');
-	const s = out[0].json;
-	assert.equal(s.site, 'filings-three');
-	assert.equal(s.title, 'Filings Data');
-	assert.equal(s.category, 'Finance');
-	assert.equal(s.maxRowsPerCall, 20);
-	assert.equal(s.endpoints.length, 1);
-	const ep = s.endpoints[0];
-	assert.equal(ep.endpoint, 'filings');
-	assert.match(ep.description, /Unit price/);
-	assert.deepEqual(ep.required, ['companies']);
-	assert.deepEqual(Object.keys(ep.inputs), ['companies', 'dateFrom']);
-	assert.equal(ep.inputs.companies.itemsType, 'string');
+	assert.equal(ctx.calls[0].credName, 'openDataBestApi');
+	assert.deepEqual(out[0].json, SOURCE);
 });
 
+test('Get Account Usage reads the AI wallet and adds dollar amounts', async () => {
+	const ctx = makeContext({ operation: 'getAccountUsage' }, () => ({
+		rowsDelivered24h: 3,
+		rowsReserved24h: 0,
+		tier: 'AI_WALLET',
+		balanceMicrousd: 125000,
+		heldMicrousd: null,
+	}));
+	const [out] = await run(ctx);
+	assert.equal(ctx.calls.length, 1);
+	assert.equal(ctx.calls[0].method, 'GET');
+	assert.equal(ctx.calls[0].url, 'https://ai.opendata.best/v1/account/usage');
+	assert.equal(ctx.calls[0].credName, 'openDataBestApi');
+	assert.equal(out[0].json.balanceUsd, 0.125);
+	assert.equal(out[0].json.heldUsd, null);
+	assert.equal(out[0].json.rowsDelivered24h, 3);
+});
 test('Collect Rows posts to REST with a capped maxResults, a fresh requestId and one item per row', async () => {
 	const ctx = makeContext(
 		{
@@ -376,7 +374,7 @@ test('unknown operation throws a NodeOperationError', async () => {
 	);
 });
 
-test('dropdowns: categories and sites from the catalog, endpoints from the source document', async () => {
+test('dropdowns: categories and sites from the public catalog, endpoints from Describe Source', async () => {
 	const node = new OpenDataBest();
 	let ctx = makeContext({}, () => CATALOG);
 	const sites = await node.methods.loadOptions.getSites.call(ctx);
@@ -390,7 +388,11 @@ test('dropdowns: categories and sites from the catalog, endpoints from the sourc
 		cats.map((c) => c.value),
 		['', 'finance', 'jobs', 'real-estate'],
 	);
-	ctx = makeContext({ site: 'filings-three' }, () => SPEC);
+	ctx = makeContext({ site: 'filings-three' }, () => SOURCE);
 	const eps = await node.methods.loadOptions.getEndpoints.call(ctx);
-	assert.deepEqual(eps, [{ name: 'filings', value: 'filings', description: 'Company filings' }]);
+	assert.equal(ctx.calls[0].url, 'https://ai.opendata.best/v1/sources/filings-three');
+	assert.deepEqual(eps, [
+		{ name: 'filings', value: 'filings', description: 'Company filings' },
+		{ name: 'financials', value: 'financials', description: 'XBRL financial facts' },
+	]);
 });

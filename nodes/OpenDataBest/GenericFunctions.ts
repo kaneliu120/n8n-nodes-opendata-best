@@ -16,7 +16,9 @@ export const DEFAULT_ROWS = 5;
 // Every route the node calls is listed here, so the API surface lives in one place.
 export const routes = {
 	catalog: () => '/packs',
-	sourceSpec: (site: string) => `/s/${site}/openapi.json`,
+	sources: () => '/v1/sources',
+	source: (site: string) => `/v1/sources/${encodeURIComponent(site)}`,
+	usage: () => '/v1/account/usage',
 	collect: (site: string, endpoint: string) => `/s/${site}/v1/${endpoint}`,
 	jobResults: (site: string, jobId: string) =>
 		`/s/${site}/v1/jobs/${encodeURIComponent(jobId)}/results`,
@@ -69,6 +71,7 @@ export const toApiError = (
 	ctx: Context,
 	error: HttpErrorLike,
 	itemIndex?: number,
+	notFoundMessage?: string,
 ): NodeApiError => {
 	const status = statusOf(error);
 	const err = errorBodyOf(error);
@@ -80,7 +83,8 @@ export const toApiError = (
 		const topUp = typeof err.topUpUrl === 'string' ? err.topUpUrl : KEYS_URL;
 		message = `${serverMessage ?? 'Your AI wallet balance is too low.'} Top up at ${topUp}. Nothing was charged.`;
 	} else if (status === 404) {
-		message = serverMessage ?? 'Not found. Check the data source, endpoint or Job ID.';
+		message =
+			notFoundMessage ?? serverMessage ?? 'Not found. Check the data source, endpoint or Job ID.';
 	} else if (status === 429) {
 		message = `${serverMessage ?? 'Too many requests.'} Wait a moment and try again.`;
 	} else if (status !== undefined && status >= 500) {
@@ -100,7 +104,13 @@ export async function apiRequest(
 	this: Context,
 	method: IHttpRequestMethods,
 	path: string,
-	options: { body?: IDataObject; qs?: IDataObject; itemIndex?: number; auth?: boolean } = {},
+	options: {
+		body?: IDataObject;
+		qs?: IDataObject;
+		itemIndex?: number;
+		auth?: boolean;
+		notFoundMessage?: string;
+	} = {},
 ): Promise<IDataObject> {
 	const request: IHttpRequestOptions = {
 		method,
@@ -119,7 +129,7 @@ export async function apiRequest(
 			request,
 		)) as IDataObject;
 	} catch (error) {
-		throw toApiError(this, error as HttpErrorLike, options.itemIndex);
+		throw toApiError(this, error as HttpErrorLike, options.itemIndex, options.notFoundMessage);
 	}
 }
 
@@ -128,7 +138,9 @@ export interface CatalogEntry {
 	category: string;
 }
 
-// The public catalog groups source ids by category; it needs no key.
+export const MAX_SEARCH_RESULTS = 50;
+
+// The public catalog lists every source id by category in one response, so the dropdowns use it; it needs no key.
 export async function loadCatalog(this: Context, itemIndex?: number): Promise<CatalogEntry[]> {
 	const body = await apiRequest.call(this, 'GET', routes.catalog(), { auth: false, itemIndex });
 	const seen = new Set<string>();
@@ -144,111 +156,61 @@ export async function loadCatalog(this: Context, itemIndex?: number): Promise<Ca
 	return entries.sort((a, b) => a.site.localeCompare(b.site));
 }
 
-const words = (value: string): string[] =>
-	value
-		.toLowerCase()
-		.split(/[^a-z0-9]+/)
-		.filter(Boolean);
+const usd = (micro: unknown): number | null => (typeof micro === 'number' ? micro / 1e6 : null);
 
-// Every query word must appear in the source id or its category.
-export const filterCatalog = (
-	entries: CatalogEntry[],
+// Searches slug, title, category and description; a valid key also returns account-only sources.
+export async function searchSources(
+	this: Context,
 	query: string,
 	category: string,
 	limit: number,
-): CatalogEntry[] => {
-	const wanted = words(query);
-	const cat = category.trim().toLowerCase();
-	return entries
-		.filter((e) => !cat || e.category.toLowerCase() === cat)
-		.filter((e) => {
-			const haystack = `${e.site} ${e.category}`.toLowerCase().replace(/[^a-z0-9]+/g, ' ');
-			return wanted.every((w) => haystack.includes(w));
-		})
-		.slice(0, limit);
-};
-
-const INPUT_KEYS = [
-	'type',
-	'description',
-	'default',
-	'enum',
-	'minimum',
-	'maximum',
-	'pattern',
-	'format',
-];
-
-const describeInput = (schema: IDataObject): IDataObject => {
-	const out: IDataObject = {};
-	for (const key of INPUT_KEYS) if (schema[key] !== undefined) out[key] = schema[key];
-	const items = schema.items as IDataObject | undefined;
-	if (items?.type) out.itemsType = items.type;
-	return out;
-};
-
-// Reduces a source's OpenAPI document to what a workflow or an agent needs to call it.
-export const summarizeSpec = (site: string, spec: IDataObject): IDataObject => {
-	const info = (spec.info as IDataObject | undefined) ?? {};
-	const paths = (spec.paths as IDataObject | undefined) ?? {};
-	const pathRe = new RegExp(`^/s/${site.replace(/[.]/g, '\\.')}/v1/([A-Za-z0-9_-]+)$`);
-	const endpoints: IDataObject[] = [];
-	let category: unknown;
-	for (const [path, item] of Object.entries(paths)) {
-		const m = pathRe.exec(path);
-		const post = (item as IDataObject).post as IDataObject | undefined;
-		if (!m || !post) continue;
-		const tags = (post.tags as string[] | undefined) ?? [];
-		category ??= tags[1];
-		const content =
-			((post.requestBody as IDataObject | undefined)?.content as IDataObject | undefined) ?? {};
-		const schema =
-			((content['application/json'] as IDataObject | undefined)?.schema as
-				| IDataObject
-				| undefined) ?? {};
-		const props = (schema.properties as IDataObject | undefined) ?? {};
-		const inputs: IDataObject = {};
-		for (const [name, prop] of Object.entries(props)) {
-			if (name === 'maxResults' || name === 'requestId') continue;
-			inputs[name] = describeInput(prop as IDataObject);
-		}
-		endpoints.push({
-			endpoint: m[1],
-			summary: post.summary ?? '',
-			description: post.description ?? '',
-			inputs,
-			required: ((schema.required as string[] | undefined) ?? []).filter((n) => n !== 'maxResults'),
-		});
-	}
-	endpoints.sort((a, b) => String(a.endpoint).localeCompare(String(b.endpoint)));
-	return {
-		site,
-		title: String(info.title ?? site).replace(/\s*\(API-key[^)]*\)\s*$/, ''),
-		category: category ?? null,
-		maxRowsPerCall: MAX_ROWS_PER_CALL,
-		endpoints,
+	itemIndex?: number,
+): Promise<IDataObject[]> {
+	const qs: IDataObject = {
+		limit: Math.min(Math.max(1, Math.trunc(limit) || 1), MAX_SEARCH_RESULTS),
 	};
-};
+	if (query.trim()) qs.query = query.trim();
+	if (category.trim()) qs.category = category.trim();
+	const body = await apiRequest.call(this, 'GET', routes.sources(), { qs, itemIndex });
+	return ((body.matches as IDataObject[] | undefined) ?? []).map((m) => ({
+		...m,
+		unitPriceUsd: m.unitPriceUsd ?? usd(m.unitPriceMicrousd),
+	}));
+}
 
 export async function describeSource(
 	this: Context,
 	site: string,
 	itemIndex?: number,
 ): Promise<IDataObject> {
-	let spec: IDataObject;
-	try {
-		spec = await apiRequest.call(this, 'GET', routes.sourceSpec(site), { auth: false, itemIndex });
-	} catch (error) {
-		if ((error as NodeApiError).httpCode === '404') {
-			throw new NodeOperationError(
-				this.getNode(),
-				`Unknown data source "${site}". Use Search Sources to find data source IDs.`,
-				{ itemIndex },
-			);
-		}
-		throw toApiError(this, error as HttpErrorLike, itemIndex);
+	return await apiRequest.call(this, 'GET', routes.source(site), {
+		itemIndex,
+		notFoundMessage: `Unknown data source "${site}". Use Search Sources to find data source IDs.`,
+	});
+}
+
+// Describe returns endpoints keyed by name with their input schema; a plain list of names also works.
+export const endpointOptions = (source: IDataObject): Array<{ name: string; summary: string }> => {
+	const endpoints = source.endpoints;
+	if (Array.isArray(endpoints)) return endpoints.map((e) => ({ name: String(e), summary: '' }));
+	if (endpoints && typeof endpoints === 'object') {
+		return Object.entries(endpoints as IDataObject)
+			.map(([name, ep]) => ({
+				name,
+				summary: String(((ep as IDataObject | null) ?? {}).summary ?? ''),
+			}))
+			.sort((a, b) => a.name.localeCompare(b.name));
 	}
-	return summarizeSpec(site, spec);
+	return [];
+};
+
+export async function getAccountUsage(this: Context, itemIndex?: number): Promise<IDataObject> {
+	const body = await apiRequest.call(this, 'GET', routes.usage(), { itemIndex });
+	return {
+		...body,
+		balanceUsd: usd(body.balanceMicrousd),
+		heldUsd: usd(body.heldMicrousd),
+	};
 }
 
 export const requireSlug = (ctx: Context, value: unknown, itemIndex: number): string => {

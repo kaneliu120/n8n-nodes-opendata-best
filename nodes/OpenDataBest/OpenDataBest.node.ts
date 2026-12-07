@@ -14,15 +14,18 @@ import {
 	clampRows,
 	DEFAULT_ROWS,
 	describeSource,
-	filterCatalog,
+	endpointOptions,
+	getAccountUsage,
 	jobOutput,
 	loadCatalog,
 	MAX_ROWS_PER_CALL,
+	MAX_SEARCH_RESULTS,
 	parseArguments,
 	requireEndpoint,
 	requireJobId,
 	requireSlug,
 	routes,
+	searchSources,
 } from './GenericFunctions';
 
 const show = (operation: string[]) => ({ displayOptions: { show: { operation } } });
@@ -69,6 +72,13 @@ export class OpenDataBest implements INodeType {
 						action: 'Describe a data source',
 					},
 					{
+						name: 'Get Account Usage',
+						value: 'getAccountUsage',
+						description:
+							'Get your AI wallet balance and the rows delivered in the last 24 hours (free)',
+						action: 'Get account usage',
+					},
+					{
 						name: 'Get Job Results',
 						value: 'getJobResults',
 						description:
@@ -94,7 +104,7 @@ export class OpenDataBest implements INodeType {
 				default: '',
 				placeholder: 'e.g. jobs',
 				description:
-					'Words to match in the data source ID or category, for example "jobs", "hotel" or "real estate". Leave empty to list every source.',
+					'Words that must all appear in the data source ID, title, category or description, for example "jobs", "hotel" or "real estate". Leave empty to list sources without a keyword filter.',
 				...show(['searchSources']),
 			},
 			{
@@ -111,7 +121,7 @@ export class OpenDataBest implements INodeType {
 				displayName: 'Limit',
 				name: 'limit',
 				type: 'number',
-				typeOptions: { minValue: 1 },
+				typeOptions: { minValue: 1, maxValue: MAX_SEARCH_RESULTS },
 				default: 50,
 				description: 'Max number of results to return',
 				...show(['searchSources']),
@@ -239,10 +249,10 @@ export class OpenDataBest implements INodeType {
 				const site = String(this.getCurrentNodeParameter('site') ?? '').trim();
 				if (!site) return [];
 				const source = await describeSource.call(this, site);
-				return ((source.endpoints as IDataObject[] | undefined) ?? []).map((ep) => ({
-					name: String(ep.endpoint),
-					value: String(ep.endpoint),
-					description: String(ep.summary ?? ''),
+				return endpointOptions(source).map((ep) => ({
+					name: ep.name,
+					value: ep.name,
+					description: ep.summary,
 				}));
 			},
 		},
@@ -264,11 +274,12 @@ export class OpenDataBest implements INodeType {
 						1,
 						Math.trunc(Number(this.getNodeParameter('limit', i, 50))) || 50,
 					);
-					const matches = filterCatalog(await loadCatalog.call(this, i), query, category, limit);
-					results = matches.map((m) => ({ ...m }));
+					results = await searchSources.call(this, query, category, limit, i);
 				} else if (operation === 'describeSource') {
 					const site = requireSlug(this, this.getNodeParameter('site', i), i);
 					results = [await describeSource.call(this, site, i)];
+				} else if (operation === 'getAccountUsage') {
+					results = [await getAccountUsage.call(this, i)];
 				} else if (operation === 'collectRows') {
 					const site = requireSlug(this, this.getNodeParameter('site', i), i);
 					const endpoint = requireEndpoint(this, this.getNodeParameter('endpoint', i), i);

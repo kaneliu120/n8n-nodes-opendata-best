@@ -42,11 +42,11 @@ export class OpenDataBestApi implements ICredentialType {
 		},
 	};
 
-	// Free readiness check that needs a valid key (HTTP 401 otherwise) and never starts a collection.
+	// Free balance request: 200 only for a valid key, 401 otherwise, and it never starts a collection.
 	test: ICredentialTestRequest = {
 		request: {
 			baseURL: 'https://ai.opendata.best',
-			url: '/s/sec-edgar/v1/health',
+			url: '/v1/account/usage',
 			method: 'GET',
 		},
 		rules: [
