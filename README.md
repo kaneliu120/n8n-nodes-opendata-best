@@ -2,7 +2,7 @@
 
 An [n8n](https://n8n.io/) community node for [OpenData Best](https://shop.opendata.best), a structured public web data API. Find a data source in the catalog, see which fields it takes, then collect rows into your workflow or give the node to an AI Agent as a tool.
 
-The catalog has 181 sources and 321 endpoints (December 2026). The live list is at https://ai.opendata.best/packs.
+The live list of sources is at https://ai.opendata.best/packs, or use the Search Sources operation.
 
 [Installation](#installation) · [Credentials](#credentials) · [Operations](#operations) · [Billing](#billing) · [Example](#example) · [Compatibility](#compatibility)
 
