@@ -1,300 +1,338 @@
-import {
-  IDataObject,
-  IExecuteFunctions,
-  INodeExecutionData,
-  INodeType,
-  INodeTypeDescription,
-  NodeApiError,
+import type {
+	IDataObject,
+	IExecuteFunctions,
+	ILoadOptionsFunctions,
+	INodeExecutionData,
+	INodePropertyOptions,
+	INodeType,
+	INodeTypeDescription,
 } from 'n8n-workflow';
+import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 
-const PRODUCT_MAP: Record<string, string> = {
-  procurement: 'us_federal_procurement',
-  sanctions: 'us_ofac_sanctions',
-  drugRecall: 'us_openfda_drug_enforcement_search',
-  buildingPermit: 'us_permits_nyc',
-  contractAward: 'us_federal_spending_awards_search',
-  company: 'us_gleif_lei',
-  healthcareProvider: 'us_npi_registry_providers_search',
-};
+import {
+	apiRequest,
+	clampRows,
+	DEFAULT_ROWS,
+	describeSource,
+	filterCatalog,
+	jobOutput,
+	loadCatalog,
+	MAX_ROWS_PER_CALL,
+	parseArguments,
+	requireEndpoint,
+	requireJobId,
+	requireSlug,
+	routes,
+} from './GenericFunctions';
+
+const show = (operation: string[]) => ({ displayOptions: { show: { operation } } });
 
 export class OpenDataBest implements INodeType {
-  description: INodeTypeDescription = {
-    displayName: 'opendata.best',
-    name: 'openDataBest',
-    icon: 'file:openDataBest.svg',
-    group: ['transform'],
-    version: 1,
-    subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
-    description: 'Access government and business data from opendata.best',
-    defaults: { name: 'opendata.best' },
-    inputs: ['main'],
-    outputs: ['main'],
-    credentials: [
-      {
-        name: 'openDataBestApi',
-        required: true,
-      },
-    ],
-    properties: [
-      // ─── Resource ───────────────────────────────────────────────────────
-      {
-        displayName: 'Resource',
-        name: 'resource',
-        type: 'options',
-        noDataExpression: true,
-        options: [
-          { name: 'Federal Procurement', value: 'procurement' },
-          { name: 'Sanctions', value: 'sanctions' },
-          { name: 'FDA Drug Recalls', value: 'drugRecall' },
-          { name: 'NYC Building Permits', value: 'buildingPermit' },
-          { name: 'Federal Contract Awards', value: 'contractAward' },
-          { name: 'Company (LEI)', value: 'company' },
-          { name: 'Healthcare Provider (NPI)', value: 'healthcareProvider' },
-        ],
-        default: 'procurement',
-        description: 'The data resource to access',
-      },
+	description: INodeTypeDescription = {
+		displayName: 'OpenData Best',
+		name: 'openDataBest',
+		icon: { light: 'file:openDataBest.svg', dark: 'file:openDataBest.dark.svg' },
+		group: ['transform'],
+		version: [1],
+		subtitle: '={{$parameter["operation"]}}',
+		description:
+			'Find public web data sources and collect structured rows, billed per delivered row',
+		defaults: {
+			name: 'OpenData Best',
+		},
+		usableAsTool: true,
+		inputs: [NodeConnectionTypes.Main],
+		outputs: [NodeConnectionTypes.Main],
+		credentials: [
+			{
+				name: 'openDataBestApi',
+				required: true,
+			},
+		],
+		properties: [
+			{
+				displayName: 'Operation',
+				name: 'operation',
+				type: 'options',
+				noDataExpression: true,
+				options: [
+					{
+						name: 'Collect Rows',
+						value: 'collectRows',
+						description: 'Start a collection job and return its rows (paid per delivered row)',
+						action: 'Collect rows from a data source',
+					},
+					{
+						name: 'Describe Source',
+						value: 'describeSource',
+						description: 'Get the endpoints, input fields and price of one data source (free)',
+						action: 'Describe a data source',
+					},
+					{
+						name: 'Get Job Results',
+						value: 'getJobResults',
+						description:
+							'Read more rows of an earlier collection job (rows already paid for are free to read again)',
+						action: 'Get job results',
+					},
+					{
+						name: 'Search Sources',
+						value: 'searchSources',
+						description:
+							'Find data sources in the public web data catalog by keyword or category (free)',
+						action: 'Search data sources',
+					},
+				],
+				default: 'searchSources',
+			},
 
-      // ─── Operation (resources with search + getNew) ──────────────────
-      {
-        displayName: 'Operation',
-        name: 'operation',
-        type: 'options',
-        noDataExpression: true,
-        displayOptions: {
-          show: {
-            resource: ['procurement', 'sanctions', 'drugRecall', 'buildingPermit', 'contractAward'],
-          },
-        },
-        options: [
-          {
-            name: 'Search',
-            value: 'search',
-            description: 'Search records by keyword',
-            action: 'Search records',
-          },
-          {
-            name: 'Get New',
-            value: 'getNew',
-            description: 'Get new records collected since a timestamp',
-            action: 'Get new records',
-          },
-        ],
-        default: 'search',
-      },
+			// Search Sources
+			{
+				displayName: 'Query',
+				name: 'query',
+				type: 'string',
+				default: '',
+				placeholder: 'e.g. jobs',
+				description:
+					'Words to match in the data source ID or category, for example "jobs", "hotel" or "real estate". Leave empty to list every source.',
+				...show(['searchSources']),
+			},
+			{
+				displayName: 'Category Name or ID',
+				name: 'category',
+				type: 'options',
+				typeOptions: { loadOptionsMethod: 'getCategories' },
+				default: '',
+				description:
+					'Only return sources of this category. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				...show(['searchSources']),
+			},
+			{
+				displayName: 'Limit',
+				name: 'limit',
+				type: 'number',
+				typeOptions: { minValue: 1 },
+				default: 50,
+				description: 'Max number of results to return',
+				...show(['searchSources']),
+			},
 
-      // ─── Operation (search-only resources) ───────────────────────────
-      {
-        displayName: 'Operation',
-        name: 'operation',
-        type: 'options',
-        noDataExpression: true,
-        displayOptions: {
-          show: {
-            resource: ['company', 'healthcareProvider'],
-          },
-        },
-        options: [
-          {
-            name: 'Search',
-            value: 'search',
-            description: 'Search records by keyword',
-            action: 'Search records',
-          },
-        ],
-        default: 'search',
-      },
+			// Describe Source, Collect Rows, Get Job Results
+			{
+				displayName: 'Data Source Name or ID',
+				name: 'site',
+				type: 'options',
+				typeOptions: { loadOptionsMethod: 'getSites' },
+				required: true,
+				default: '',
+				description:
+					'The data source to use, as returned by Search Sources. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				...show(['describeSource', 'collectRows', 'getJobResults']),
+			},
 
-      // ─── Common: Keyword ─────────────────────────────────────────────
-      {
-        displayName: 'Keyword',
-        name: 'keyword',
-        type: 'string',
-        default: '',
-        description: 'Search keywords (maps to the q parameter)',
-      },
+			// Collect Rows
+			{
+				displayName: 'Endpoint Name or ID',
+				name: 'endpoint',
+				type: 'options',
+				typeOptions: { loadOptionsMethod: 'getEndpoints', loadOptionsDependsOn: ['site'] },
+				required: true,
+				default: '',
+				description:
+					'What to collect from the data source. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				...show(['collectRows']),
+			},
+			{
+				displayName: 'Arguments (JSON)',
+				name: 'arguments',
+				type: 'json',
+				required: true,
+				default: '{}',
+				description:
+					'Input fields for the endpoint as a JSON object, for example {"query": "coffee"}. Describe Source lists the fields of each endpoint.',
+				...show(['collectRows']),
+			},
+			{
+				displayName: 'Max Rows',
+				name: 'maxRows',
+				type: 'number',
+				typeOptions: { minValue: 1, maxValue: MAX_ROWS_PER_CALL },
+				default: DEFAULT_ROWS,
+				description:
+					'Most rows to collect in this run, 1 to 20. Each delivered row is charged to your AI wallet at the source price, and every run starts a new collection job, so a scheduled workflow is charged on every run. Zero-row results, input errors, source errors and timeouts are never charged. If a job stops partway, you pay only for the rows already delivered.',
+				...show(['collectRows']),
+			},
+			{
+				displayName: 'Wait Seconds',
+				name: 'waitSeconds',
+				type: 'number',
+				typeOptions: { minValue: 0, maxValue: 55 },
+				default: 45,
+				description:
+					'How long to wait for the job to finish. If it is still running, the output has done=false and a Job ID to use with Get Job Results.',
+				...show(['collectRows']),
+			},
 
-      // ─── Common: Limit ───────────────────────────────────────────────
-      {
-        displayName: 'Limit',
-        name: 'limit',
-        type: 'number',
-        typeOptions: { minValue: 1, maxValue: 100 },
-        default: 50,
-        description: 'Max number of results to return (1–100)',
-      },
+			// Get Job Results
+			{
+				displayName: 'Job ID',
+				name: 'jobId',
+				type: 'string',
+				required: true,
+				default: '',
+				description: 'The Job ID returned by Collect Rows',
+				...show(['getJobResults']),
+			},
+			{
+				displayName: 'Offset',
+				name: 'offset',
+				type: 'number',
+				typeOptions: { minValue: 0 },
+				default: 0,
+				description: 'Row position to start from. Use nextOffset from the previous output.',
+				...show(['getJobResults']),
+			},
 
-      // ─── Since (getNew only) ─────────────────────────────────────────
-      {
-        displayName: 'Since',
-        name: 'since',
-        type: 'dateTime',
-        default: '',
-        displayOptions: {
-          show: { operation: ['getNew'] },
-        },
-        description: 'Return only records collected after this ISO 8601 timestamp',
-      },
+			// Collect Rows, Get Job Results
+			{
+				displayName: 'Output',
+				name: 'output',
+				type: 'options',
+				options: [
+					{
+						name: 'One Item per Row',
+						value: 'rows',
+						description:
+							'Each row becomes an n8n item. A job that delivered no rows yet returns its status instead.',
+					},
+					{
+						name: 'One Item with Job and Rows',
+						value: 'job',
+						description: 'A single item with the job status, billing and a rows array',
+					},
+				],
+				default: 'rows',
+				...show(['collectRows', 'getJobResults']),
+			},
+		],
+	};
 
-      // ─── Procurement-specific ────────────────────────────────────────
-      {
-        displayName: 'NAICS Code',
-        name: 'naicsCode',
-        type: 'string',
-        default: '',
-        displayOptions: {
-          show: { resource: ['procurement'] },
-        },
-        description: 'Filter by NAICS industry code (e.g. 541511)',
-      },
-      {
-        displayName: 'Opportunity Type',
-        name: 'opportunityType',
-        type: 'options',
-        options: [
-          { name: '(Any)', value: '' },
-          { name: 'Solicitation', value: 'Solicitation' },
-          { name: 'Award Notice', value: 'Award Notice' },
-          { name: 'Special Notice', value: 'Special Notice' },
-        ],
-        default: '',
-        displayOptions: {
-          show: { resource: ['procurement'] },
-        },
-        description: 'Filter by procurement opportunity type',
-      },
+	methods = {
+		loadOptions: {
+			async getCategories(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				const categories = new Set((await loadCatalog.call(this)).map((e) => e.category));
+				return [
+					{ name: 'All Categories', value: '' },
+					...[...categories].sort().map((c) => ({ name: c, value: c })),
+				];
+			},
 
-      // ─── Sanctions-specific ──────────────────────────────────────────
-      {
-        displayName: 'Entity Type',
-        name: 'entityType',
-        type: 'options',
-        options: [
-          { name: '(Any)', value: '' },
-          { name: 'Individual', value: 'Individual' },
-          { name: 'Entity', value: 'Entity' },
-          { name: 'Vessel', value: 'Vessel' },
-          { name: 'Aircraft', value: 'Aircraft' },
-        ],
-        default: '',
-        displayOptions: {
-          show: { resource: ['sanctions'] },
-        },
-        description: 'Filter OFAC sanctions by entity type',
-      },
-      {
-        displayName: 'Program',
-        name: 'program',
-        type: 'string',
-        default: '',
-        displayOptions: {
-          show: { resource: ['sanctions'] },
-        },
-        description: 'Filter by OFAC sanctions program (e.g. IRAN)',
-      },
+			async getSites(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return (await loadCatalog.call(this)).map((e) => ({
+					name: e.site,
+					value: e.site,
+					description: e.category,
+				}));
+			},
 
-      // ─── Company-specific ────────────────────────────────────────────
-      {
-        displayName: 'Company Name',
-        name: 'companyName',
-        type: 'string',
-        default: '',
-        required: true,
-        displayOptions: {
-          show: { resource: ['company'] },
-        },
-        description: 'Legal entity name to search in the GLEIF LEI registry',
-      },
+			async getEndpoints(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				const site = String(this.getCurrentNodeParameter('site') ?? '').trim();
+				if (!site) return [];
+				const source = await describeSource.call(this, site);
+				return ((source.endpoints as IDataObject[] | undefined) ?? []).map((ep) => ({
+					name: String(ep.endpoint),
+					value: String(ep.endpoint),
+					description: String(ep.summary ?? ''),
+				}));
+			},
+		},
+	};
 
-      // ─── Healthcare Provider-specific ────────────────────────────────
-      {
-        displayName: 'Provider Name',
-        name: 'providerName',
-        type: 'string',
-        default: '',
-        required: true,
-        displayOptions: {
-          show: { resource: ['healthcareProvider'] },
-        },
-        description: 'Healthcare provider name to search in the NPI registry',
-      },
-    ],
-  };
+	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
+		const items = this.getInputData();
+		const returnData: INodeExecutionData[] = [];
 
-  async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
-    const items = this.getInputData();
-    const returnData: INodeExecutionData[] = [];
-    const resource = this.getNodeParameter('resource', 0) as string;
-    const operation = this.getNodeParameter('operation', 0) as string;
-    const credentials = await this.getCredentials('openDataBestApi');
+		for (let i = 0; i < items.length; i++) {
+			try {
+				const operation = this.getNodeParameter('operation', i) as string;
+				let results: IDataObject[];
 
-    for (let i = 0; i < items.length; i++) {
-      try {
-        const productId = PRODUCT_MAP[resource];
-        const keyword = this.getNodeParameter('keyword', i, '') as string;
-        const limit = this.getNodeParameter('limit', i, 50) as number;
+				if (operation === 'searchSources') {
+					const query = this.getNodeParameter('query', i, '') as string;
+					const category = this.getNodeParameter('category', i, '') as string;
+					const limit = Math.max(
+						1,
+						Math.trunc(Number(this.getNodeParameter('limit', i, 50))) || 50,
+					);
+					const matches = filterCatalog(await loadCatalog.call(this, i), query, category, limit);
+					results = matches.map((m) => ({ ...m }));
+				} else if (operation === 'describeSource') {
+					const site = requireSlug(this, this.getNodeParameter('site', i), i);
+					results = [await describeSource.call(this, site, i)];
+				} else if (operation === 'collectRows') {
+					const site = requireSlug(this, this.getNodeParameter('site', i), i);
+					const endpoint = requireEndpoint(this, this.getNodeParameter('endpoint', i), i);
+					const args = parseArguments(this, this.getNodeParameter('arguments', i, '{}'), i);
+					const wait = Math.max(
+						0,
+						Math.min(55, Math.trunc(Number(this.getNodeParameter('waitSeconds', i, 45))) || 0),
+					);
+					// A fresh requestId per item and run: the service dedupes a requestId only while its job is running.
+					const requestId = `n8n-${this.getExecutionId() ?? 'manual'}-${i}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+					const body = await apiRequest.call(this, 'POST', routes.collect(site, endpoint), {
+						qs: { wait },
+						body: {
+							...args,
+							maxResults: clampRows(this.getNodeParameter('maxRows', i, DEFAULT_ROWS)),
+							requestId,
+						},
+						itemIndex: i,
+					});
+					results = shape(
+						jobOutput(body, site),
+						this.getNodeParameter('output', i, 'rows') as string,
+					);
+				} else if (operation === 'getJobResults') {
+					const site = requireSlug(this, this.getNodeParameter('site', i), i);
+					const jobId = requireJobId(this, this.getNodeParameter('jobId', i), i);
+					const offset = Math.max(
+						0,
+						Math.trunc(Number(this.getNodeParameter('offset', i, 0))) || 0,
+					);
+					const body = await apiRequest.call(this, 'GET', routes.jobResults(site, jobId), {
+						qs: { offset, limit: MAX_ROWS_PER_CALL, wait: 20 },
+						itemIndex: i,
+					});
+					results = shape(
+						jobOutput(body, site),
+						this.getNodeParameter('output', i, 'rows') as string,
+					);
+				} else {
+					throw new NodeOperationError(this.getNode(), `Unknown operation: ${operation}`, {
+						itemIndex: i,
+					});
+				}
 
-        const qs: Record<string, string | number> = { limit };
-        if (keyword) qs.q = keyword;
+				for (const json of results) returnData.push({ json, pairedItem: { item: i } });
+			} catch (error) {
+				if (this.continueOnFail()) {
+					returnData.push({ json: { error: (error as Error).message }, pairedItem: { item: i } });
+					continue;
+				}
+				const nodeError =
+					error instanceof NodeApiError || error instanceof NodeOperationError
+						? error
+						: new NodeOperationError(this.getNode(), error as Error, { itemIndex: i });
+				throw nodeError;
+			}
+		}
 
-        if (operation === 'getNew') {
-          const since = this.getNodeParameter('since', i, '') as string;
-          if (since) qs.since = since;
-        }
+		return [returnData];
+	}
+}
 
-        if (resource === 'procurement') {
-          const naicsCode = this.getNodeParameter('naicsCode', i, '') as string;
-          const opportunityType = this.getNodeParameter('opportunityType', i, '') as string;
-          if (naicsCode) qs.naics_code = naicsCode;
-          if (opportunityType) qs.opportunity_type = opportunityType;
-        }
-
-        if (resource === 'sanctions') {
-          const entityType = this.getNodeParameter('entityType', i, '') as string;
-          const program = this.getNodeParameter('program', i, '') as string;
-          if (entityType) qs.entity_type = entityType;
-          if (program) qs.program = program;
-        }
-
-        if (resource === 'company') {
-          const companyName = this.getNodeParameter('companyName', i, '') as string;
-          if (companyName) qs.q = companyName;
-        }
-
-        if (resource === 'healthcareProvider') {
-          const providerName = this.getNodeParameter('providerName', i, '') as string;
-          if (providerName) qs.q = providerName;
-        }
-
-        const response = await this.helpers.httpRequest({
-          method: 'GET',
-          url: `https://opendata.best/api/v1/data/products/${productId}/search`,
-          qs,
-          headers: {
-            'X-API-Key': credentials.apiKey as string,
-            Accept: 'application/json',
-            'User-Agent': 'n8n-nodes-opendata-best/0.1.0',
-          },
-        });
-
-        if (response.status === 'error') {
-          const errMsg = (response.error as { message?: string } | undefined)?.message ?? 'API error';
-          throw new NodeApiError(this.getNode(), { message: errMsg }, { message: errMsg });
-        }
-
-        const records: IDataObject[] = (response.data as IDataObject[] | undefined) ?? [];
-        for (const record of records) {
-          returnData.push({ json: record });
-        }
-      } catch (error) {
-        if (this.continueOnFail()) {
-          returnData.push({ json: { error: (error as Error).message } });
-          continue;
-        }
-        throw error;
-      }
-    }
-
-    return [returnData];
-  }
+function shape(job: IDataObject, output: string): IDataObject[] {
+	const rows = job.rows as IDataObject[];
+	if (output === 'job' || rows.length === 0) return [job];
+	return rows;
 }

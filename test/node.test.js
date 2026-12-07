@@ -1,0 +1,396 @@
+'use strict';
+// Mock tests: the node runs against a fake n8n context whose HTTP helpers return canned responses.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { OpenDataBest } = require('../dist/nodes/OpenDataBest/OpenDataBest.node.js');
+const { OpenDataBestApi } = require('../dist/credentials/OpenDataBestApi.credentials.js');
+
+function makeContext(params, responder, { continueOnFail = false, items = [{ json: {} }] } = {}) {
+	const calls = [];
+	return {
+		calls,
+		getInputData: () => items,
+		getNodeParameter: (name, i, fallback) => {
+			const p = typeof params === 'function' ? params(i) : params;
+			return name in p ? p[name] : fallback;
+		},
+		getCurrentNodeParameter: (name) => params[name],
+		getNode: () => ({
+			name: 'OpenData Best',
+			type: 'n8n-nodes-opendata-best.openDataBest',
+			typeVersion: 1,
+			parameters: {},
+		}),
+		getExecutionId: () => 'exec1',
+		continueOnFail: () => continueOnFail,
+		helpers: {
+			httpRequestWithAuthentication: async function (credName, opts) {
+				calls.push({ credName, ...opts });
+				return responder(opts, calls.length);
+			},
+			httpRequest: async function (opts) {
+				calls.push({ credName: null, ...opts });
+				return responder(opts, calls.length);
+			},
+		},
+	};
+}
+
+const httpError = (status, body) =>
+	Object.assign(new Error(`Request failed with status code ${status}`), {
+		httpCode: String(status),
+		response: { status, body },
+	});
+const run = (ctx) => new OpenDataBest().execute.call(ctx);
+
+const CATALOG = {
+	count: 3,
+	packs: [
+		{ vertical: 'jobs', sites: ['jobs-one', 'real-estate-jobs'] },
+		{ vertical: 'real-estate', sites: ['homes-two', 'real-estate-jobs'] },
+		{ vertical: 'finance', sites: ['filings-three'] },
+	],
+};
+
+const SPEC = {
+	info: { title: 'Filings Data (API-key REST & MCP)' },
+	paths: {
+		'/s/filings-three/v1/filings': {
+			post: {
+				summary: 'Company filings',
+				description: 'One row per filing. Unit price: $0.005000/row.',
+				tags: ['filings-three', 'Finance'],
+				requestBody: {
+					content: {
+						'application/json': {
+							schema: {
+								required: ['companies'],
+								properties: {
+									companies: { type: 'array', items: { type: 'string' }, description: 'Tickers' },
+									dateFrom: { type: 'string', pattern: '^(\\d{4}-\\d{2}-\\d{2})?$' },
+									maxResults: { type: 'integer', default: 10, maximum: 20 },
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		'/s/filings-three/v1/health': { get: { summary: 'health' } },
+		'/s/filings-three/v1/jobs/{jobId}': { get: { summary: 'job' } },
+		'/s/filings-three/v1/jobs/{jobId}/cancel': { post: { summary: 'cancel' } },
+		'/mcp': { post: { summary: 'mcp' } },
+	},
+};
+
+test('node is usable as an AI tool and exposes the REST operations', () => {
+	const d = new OpenDataBest().description;
+	assert.equal(d.usableAsTool, true);
+	const op = d.properties.find((p) => p.name === 'operation');
+	assert.deepEqual(op.options.map((o) => o.value).sort(), [
+		'collectRows',
+		'describeSource',
+		'getJobResults',
+		'searchSources',
+	]);
+	assert.deepEqual(d.credentials, [{ name: 'openDataBestApi', required: true }]);
+	assert.deepEqual(d.icon, { light: 'file:openDataBest.svg', dark: 'file:openDataBest.dark.svg' });
+});
+
+test('credential sends the key as a Bearer token and tests it with a free authenticated REST call', () => {
+	const c = new OpenDataBestApi();
+	assert.equal(c.authenticate.properties.headers.Authorization, '=Bearer {{$credentials.apiKey}}');
+	assert.equal(c.test.request.method, 'GET');
+	assert.equal(
+		c.test.request.baseURL + c.test.request.url,
+		'https://ai.opendata.best/s/sec-edgar/v1/health',
+	);
+	assert.equal(c.test.rules[0].properties.value, 401);
+	assert.equal(c.properties[0].typeOptions.password, true);
+});
+
+test('no request goes to the MCP endpoint', async () => {
+	const ctx = makeContext({ operation: 'searchSources', query: 'jobs' }, () => CATALOG);
+	await run(ctx);
+	assert.ok(ctx.calls.every((c) => !String(c.url).includes('/mcp')));
+});
+
+test('Search Sources reads the public catalog without the key and matches every query word', async () => {
+	const ctx = makeContext(
+		{ operation: 'searchSources', query: ' Real Estate ', category: '', limit: 50 },
+		() => CATALOG,
+	);
+	const [out] = await run(ctx);
+	assert.deepEqual(
+		out.map((o) => o.json),
+		[
+			{ site: 'homes-two', category: 'real-estate' },
+			{ site: 'real-estate-jobs', category: 'jobs' },
+		],
+	);
+	assert.equal(ctx.calls[0].url, 'https://ai.opendata.best/packs');
+	assert.equal(ctx.calls[0].credName, null);
+});
+
+test('Search Sources filters by category, applies the limit and lists all with an empty query', async () => {
+	let [out] = await run(
+		makeContext(
+			{ operation: 'searchSources', query: '', category: 'jobs', limit: 50 },
+			() => CATALOG,
+		),
+	);
+	assert.deepEqual(
+		out.map((o) => o.json.site),
+		['jobs-one', 'real-estate-jobs'],
+	);
+	[out] = await run(
+		makeContext({ operation: 'searchSources', query: '', category: '', limit: 2 }, () => CATALOG),
+	);
+	assert.deepEqual(
+		out.map((o) => o.json.site),
+		['filings-three', 'homes-two'],
+	);
+	[out] = await run(
+		makeContext(
+			{ operation: 'searchSources', query: 'nothing-like-this', limit: 50 },
+			() => CATALOG,
+		),
+	);
+	assert.equal(out.length, 0);
+});
+
+test('Describe Source summarizes the source OpenAPI document', async () => {
+	const ctx = makeContext({ operation: 'describeSource', site: 'Filings-Three' }, () => SPEC);
+	const [out] = await run(ctx);
+	assert.equal(ctx.calls[0].url, 'https://ai.opendata.best/s/filings-three/openapi.json');
+	assert.equal(ctx.calls[0].method, 'GET');
+	const s = out[0].json;
+	assert.equal(s.site, 'filings-three');
+	assert.equal(s.title, 'Filings Data');
+	assert.equal(s.category, 'Finance');
+	assert.equal(s.maxRowsPerCall, 20);
+	assert.equal(s.endpoints.length, 1);
+	const ep = s.endpoints[0];
+	assert.equal(ep.endpoint, 'filings');
+	assert.match(ep.description, /Unit price/);
+	assert.deepEqual(ep.required, ['companies']);
+	assert.deepEqual(Object.keys(ep.inputs), ['companies', 'dateFrom']);
+	assert.equal(ep.inputs.companies.itemsType, 'string');
+});
+
+test('Collect Rows posts to REST with a capped maxResults, a fresh requestId and one item per row', async () => {
+	const ctx = makeContext(
+		{
+			operation: 'collectRows',
+			site: 'jobs-one',
+			endpoint: 'search',
+			arguments: '{"query":"barista"}',
+			maxRows: 500,
+			waitSeconds: 45,
+			output: 'rows',
+		},
+		() => ({
+			jobId: 'job_1',
+			status: 'succeeded',
+			done: true,
+			rows: [{ id: 'a' }, { id: 'b' }],
+			rowCount: 2,
+			rowsBilled: 2,
+			meta: { billing: { chargedMicrousd: 10000 } },
+		}),
+	);
+	const [out] = await run(ctx);
+	assert.deepEqual(
+		out.map((o) => o.json),
+		[{ id: 'a' }, { id: 'b' }],
+	);
+	const call = ctx.calls[0];
+	assert.equal(call.credName, 'openDataBestApi');
+	assert.equal(call.method, 'POST');
+	assert.equal(call.url, 'https://ai.opendata.best/s/jobs-one/v1/search');
+	assert.deepEqual(call.qs, { wait: 45 });
+	assert.equal(call.body.query, 'barista');
+	assert.equal(call.body.maxResults, 20);
+	assert.match(call.body.requestId, /^n8n-exec1-0-/);
+});
+
+test('Collect Rows gives each run its own requestId', async () => {
+	const params = {
+		operation: 'collectRows',
+		site: 'jobs-one',
+		endpoint: 'search',
+		arguments: {},
+		maxRows: 1,
+		output: 'job',
+	};
+	const reply = () => ({ jobId: 'j', done: true, rows: [] });
+	const a = makeContext(params, reply);
+	const b = makeContext(params, reply);
+	await run(a);
+	await new Promise((r) => setTimeout(r, 2));
+	await run(b);
+	assert.notEqual(a.calls[0].body.requestId, b.calls[0].body.requestId);
+});
+
+test('Collect Rows returns job status when the job is still running, and the job view on request', async () => {
+	let ctx = makeContext(
+		{
+			operation: 'collectRows',
+			site: 'jobs-one',
+			endpoint: 'search',
+			arguments: '{}',
+			output: 'rows',
+		},
+		() => ({ jobId: 'job_2', status: 'running', done: false, rows: [], rowsDelivered: 0 }),
+	);
+	let [out] = await run(ctx);
+	assert.equal(out.length, 1);
+	assert.equal(out[0].json.jobId, 'job_2');
+	assert.equal(out[0].json.done, false);
+	assert.equal(ctx.calls[0].body.maxResults, 5);
+	ctx = makeContext(
+		{
+			operation: 'collectRows',
+			site: 'jobs-one',
+			endpoint: 'search',
+			arguments: '{}',
+			output: 'job',
+		},
+		() => ({
+			jobId: 'job_3',
+			status: 'succeeded',
+			done: true,
+			rows: [{ id: 1 }],
+			rowsBilled: 1,
+			meta: { billing: { chargedMicrousd: 5000 } },
+		}),
+	);
+	[out] = await run(ctx);
+	assert.equal(out[0].json.chargedUsd, 0.005);
+	assert.deepEqual(out[0].json.rows, [{ id: 1 }]);
+});
+
+test('Get Job Results reads from the offset with the 20-row page size', async () => {
+	const ctx = makeContext(
+		{ operation: 'getJobResults', site: 'jobs-one', jobId: 'job_9', offset: 20, output: 'job' },
+		() => ({ jobId: 'job_9', done: true, rows: [{ id: 21 }], hasMore: false, nextOffset: 21 }),
+	);
+	const [out] = await run(ctx);
+	assert.equal(ctx.calls[0].method, 'GET');
+	assert.equal(ctx.calls[0].url, 'https://ai.opendata.best/s/jobs-one/v1/jobs/job_9/results');
+	assert.deepEqual(ctx.calls[0].qs, { offset: 20, limit: 20, wait: 20 });
+	assert.equal(out[0].json.nextOffset, 21);
+});
+
+test('invalid input is an input error and makes no request', async () => {
+	let ctx = makeContext(
+		{ operation: 'collectRows', site: 'jobs-one', endpoint: 'search', arguments: '{oops' },
+		() => ({}),
+	);
+	await assert.rejects(run(ctx), /Arguments must be a JSON object/);
+	assert.equal(ctx.calls.length, 0);
+	ctx = makeContext(
+		{ operation: 'collectRows', site: 'jobs-one', endpoint: 'search', arguments: '[1]' },
+		() => ({}),
+	);
+	await assert.rejects(run(ctx), /Arguments must be a JSON object/);
+	ctx = makeContext({ operation: 'describeSource', site: '../x' }, () => ({}));
+	await assert.rejects(run(ctx), /Choose a data source/);
+	ctx = makeContext({ operation: 'getJobResults', site: 'jobs-one', jobId: '' }, () => ({}));
+	await assert.rejects(run(ctx), /Enter the Job ID/);
+	assert.equal(ctx.calls.length, 0);
+});
+
+test('402 points to the top-up page and says nothing was charged', async () => {
+	const ctx = makeContext(
+		{ operation: 'collectRows', site: 'jobs-one', endpoint: 'search', arguments: '{}' },
+		() => {
+			throw httpError(402, {
+				error: {
+					code: 'insufficient_balance',
+					message: 'Balance too low.',
+					topUpUrl: 'https://shop.opendata.best/pages/account/ai',
+				},
+			});
+		},
+	);
+	await assert.rejects(run(ctx), (e) => {
+		assert.equal(e.constructor.name, 'NodeApiError');
+		assert.match(
+			e.message,
+			/Balance too low\. Top up at https:\/\/shop\.opendata\.best\/pages\/account\/ai\. Nothing was charged\./,
+		);
+		return true;
+	});
+});
+
+test('401 asks for a valid key; 5xx explains source billing; 404 keeps the server message', async () => {
+	let ctx = makeContext(
+		{ operation: 'collectRows', site: 'jobs-one', endpoint: 'search', arguments: '{}' },
+		() => {
+			throw httpError(401, '');
+		},
+	);
+	await assert.rejects(run(ctx), /rejected the API key/);
+	ctx = makeContext(
+		{ operation: 'collectRows', site: 'jobs-one', endpoint: 'search', arguments: '{}' },
+		() => {
+			throw httpError(502, 'Bad Gateway');
+		},
+	);
+	await assert.rejects(
+		run(ctx),
+		/could not complete this request \(HTTP 502\)\. Source errors and timeouts are never charged/,
+	);
+	ctx = makeContext({ operation: 'getJobResults', site: 'jobs-one', jobId: 'job_x' }, () => {
+		throw httpError(
+			404,
+			JSON.stringify({ error: { code: 'job_not_found', message: 'No such job.' } }),
+		);
+	});
+	await assert.rejects(run(ctx), /No such job\./);
+	ctx = makeContext({ operation: 'describeSource', site: 'nope' }, () => {
+		throw httpError(404, { error: { message: 'No such endpoint.' } });
+	});
+	await assert.rejects(run(ctx), /Unknown data source "nope"\. Use Search Sources/);
+});
+
+test('continueOnFail keeps going and pairs each error with its item', async () => {
+	const ctx = makeContext(
+		{ operation: 'describeSource', site: 'nope' },
+		() => {
+			throw httpError(404, { error: { message: 'Unknown data source.' } });
+		},
+		{ continueOnFail: true, items: [{ json: {} }, { json: {} }] },
+	);
+	const [out] = await run(ctx);
+	assert.equal(out.length, 2);
+	assert.match(out[0].json.error, /Unknown data source/);
+	assert.deepEqual(out[1].pairedItem, { item: 1 });
+});
+
+test('unknown operation throws a NodeOperationError', async () => {
+	await assert.rejects(
+		run(makeContext({ operation: 'nope' }, () => ({}))),
+		(e) => e.constructor.name === 'NodeOperationError',
+	);
+});
+
+test('dropdowns: categories and sites from the catalog, endpoints from the source document', async () => {
+	const node = new OpenDataBest();
+	let ctx = makeContext({}, () => CATALOG);
+	const sites = await node.methods.loadOptions.getSites.call(ctx);
+	assert.deepEqual(
+		sites.map((s) => s.value),
+		['filings-three', 'homes-two', 'jobs-one', 'real-estate-jobs'],
+	);
+	assert.equal(ctx.calls[0].credName, null);
+	const cats = await node.methods.loadOptions.getCategories.call(makeContext({}, () => CATALOG));
+	assert.deepEqual(
+		cats.map((c) => c.value),
+		['', 'finance', 'jobs', 'real-estate'],
+	);
+	ctx = makeContext({ site: 'filings-three' }, () => SPEC);
+	const eps = await node.methods.loadOptions.getEndpoints.call(ctx);
+	assert.deepEqual(eps, [{ name: 'filings', value: 'filings', description: 'Company filings' }]);
+});

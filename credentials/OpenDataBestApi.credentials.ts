@@ -1,18 +1,63 @@
-import { ICredentialType, INodeProperties } from 'n8n-workflow';
+import type {
+	IAuthenticateGeneric,
+	Icon,
+	ICredentialTestRequest,
+	ICredentialType,
+	INodeProperties,
+} from 'n8n-workflow';
 
 export class OpenDataBestApi implements ICredentialType {
-  name = 'openDataBestApi';
-  displayName = 'opendata.best API';
-  documentationUrl = 'https://opendata.best/docs';
-  properties: INodeProperties[] = [
-    {
-      displayName: 'API Key',
-      name: 'apiKey',
-      type: 'string',
-      typeOptions: { password: true },
-      default: '',
-      required: true,
-      description: 'Your opendata.best API key',
-    },
-  ];
+	name = 'openDataBestApi';
+
+	displayName = 'OpenData Best API';
+
+	icon: Icon = {
+		light: 'file:../nodes/OpenDataBest/openDataBest.svg',
+		dark: 'file:../nodes/OpenDataBest/openDataBest.dark.svg',
+	};
+
+	documentationUrl =
+		'https://github.com/kaneliu120/n8n-nodes-opendata-best?tab=readme-ov-file#credentials';
+
+	properties: INodeProperties[] = [
+		{
+			displayName: 'API Key',
+			name: 'apiKey',
+			type: 'string',
+			typeOptions: { password: true },
+			default: '',
+			required: true,
+			placeholder: 'odk_...',
+			description:
+				'Create a key (it starts with odk_) on the OpenData Best API keys page: https://shop.opendata.best/pages/account/ai. Rows you collect are charged to your prepaid AI wallet.',
+		},
+	];
+
+	authenticate: IAuthenticateGeneric = {
+		type: 'generic',
+		properties: {
+			headers: {
+				Authorization: '=Bearer {{$credentials.apiKey}}',
+			},
+		},
+	};
+
+	// Free readiness check that needs a valid key (HTTP 401 otherwise) and never starts a collection.
+	test: ICredentialTestRequest = {
+		request: {
+			baseURL: 'https://ai.opendata.best',
+			url: '/s/sec-edgar/v1/health',
+			method: 'GET',
+		},
+		rules: [
+			{
+				type: 'responseCode',
+				properties: {
+					value: 401,
+					message:
+						'OpenData Best rejected the API key. Create a new one at https://shop.opendata.best/pages/account/ai.',
+				},
+			},
+		],
+	};
 }

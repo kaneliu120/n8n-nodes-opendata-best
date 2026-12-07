@@ -1,40 +1,60 @@
 {
-  "name": "n8n-nodes-opendata-best",
-  "version": "0.1.0",
-  "description": "n8n community node for opendata.best — Government & Business Data API",
-  "keywords": [
-    "n8n-community-node-package"
-  ],
-  "license": "MIT",
-  "main": "dist/nodes/OpenDataBest/OpenDataBest.node.js",
-  "files": [
-    "dist"
-  ],
-  "scripts": {
-    "build": "tsc",
-    "dev": "tsc --watch",
-    "lint": "tsc --noEmit",
-    "test": "jest",
-    "prepublishOnly": "npm run build"
-  },
-  "n8n": {
-    "n8nNodesApiVersion": 1,
-    "nodes": [
-      "dist/nodes/OpenDataBest/OpenDataBest.node.js"
-    ],
-    "credentials": [
-      "dist/credentials/OpenDataBestApi.credentials.js"
-    ]
-  },
-  "dependencies": {
-    "n8n-core": "^1.122.18",
-    "n8n-workflow": "^2.13.1"
-  },
-  "devDependencies": {
-    "@types/jest": "^30.0.0",
-    "@types/node": "^25.6.0",
-    "jest": "^30.3.0",
-    "ts-jest": "^29.4.9",
-    "typescript": "^6.0.2"
-  }
+	"name": "n8n-nodes-opendata-best",
+	"version": "1.0.0",
+	"description": "n8n node for OpenData Best: find public web data sources and collect structured rows, billed per delivered row",
+	"license": "MIT",
+	"homepage": "https://github.com/kaneliu120/n8n-nodes-opendata-best#readme",
+	"keywords": [
+		"n8n-community-node-package",
+		"n8n",
+		"opendata-best",
+		"public-web-data",
+		"structured-data",
+		"data-api",
+		"ai-agent-tool"
+	],
+	"author": {
+		"name": "OpenData Best",
+		"email": "kaneliu10@gmail.com"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/kaneliu120/n8n-nodes-opendata-best.git"
+	},
+	"bugs": {
+		"url": "https://github.com/kaneliu120/n8n-nodes-opendata-best/issues"
+	},
+	"scripts": {
+		"build": "n8n-node build",
+		"build:watch": "tsc --watch",
+		"dev": "n8n-node dev",
+		"lint": "n8n-node lint",
+		"lint:fix": "n8n-node lint --fix",
+		"test": "n8n-node build && node --test test/node.test.js",
+		"release": "n8n-node release",
+		"prepublishOnly": "n8n-node prerelease"
+	},
+	"files": [
+		"dist"
+	],
+	"n8n": {
+		"n8nNodesApiVersion": 1,
+		"strict": true,
+		"credentials": [
+			"dist/credentials/OpenDataBestApi.credentials.js"
+		],
+		"nodes": [
+			"dist/nodes/OpenDataBest/OpenDataBest.node.js"
+		]
+	},
+	"devDependencies": {
+		"@n8n/node-cli": "^1.4.3",
+		"eslint": "9.32.0",
+		"prettier": "3.6.2",
+		"release-it": "^21.1.0",
+		"typescript": "5.9.2"
+	},
+	"peerDependencies": {
+		"n8n-workflow": "*"
+	}
 }
