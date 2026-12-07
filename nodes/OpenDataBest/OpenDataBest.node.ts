@@ -75,7 +75,7 @@ export class OpenDataBest implements INodeType {
 						name: 'Get Account Usage',
 						value: 'getAccountUsage',
 						description:
-							'Get your AI wallet balance and the rows delivered in the last 24 hours (free)',
+							'Get your OpenData balance and the rows delivered in the last 24 hours (free)',
 						action: 'Get account usage',
 					},
 					{
@@ -169,7 +169,7 @@ export class OpenDataBest implements INodeType {
 				typeOptions: { minValue: 1, maxValue: MAX_ROWS_PER_CALL },
 				default: DEFAULT_ROWS,
 				description:
-					'Most rows to collect in this run, 1 to 20. Each delivered row is charged to your AI wallet at the source price, and every run starts a new collection job, so a scheduled workflow is charged on every run. Zero-row results, input errors, source errors and timeouts are never charged. If a job stops partway, you pay only for the rows already delivered.',
+					'Most rows to collect in this run, 1 to 20. Each delivered row is charged to your OpenData balance at the source price, and every run starts a new collection job, so a scheduled workflow is charged on every run. Zero-row results, input errors, source errors and timeouts are never charged. If a job stops partway, you pay only for the rows already delivered.',
 				...show(['collectRows']),
 			},
 			{

@@ -29,7 +29,7 @@ export class OpenDataBestApi implements ICredentialType {
 			required: true,
 			placeholder: 'odk_...',
 			description:
-				'Create a key (it starts with odk_) on the OpenData Best API keys page: https://shop.opendata.best/pages/account/ai. Rows you collect are charged to your prepaid AI wallet.',
+				'Create a key (it starts with odk_) on the OpenData Best API keys page: https://shop.opendata.best/pages/account/ai. Rows you collect are charged to your prepaid OpenData balance.',
 		},
 	];
 

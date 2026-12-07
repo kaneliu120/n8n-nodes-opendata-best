@@ -18,7 +18,7 @@ n8n-nodes-opendata-best
 
 1. Sign in or create an account on the [OpenData Best API keys page](https://shop.opendata.best/pages/account/ai).
 2. Create a key. It starts with `odk_`.
-3. Top up the AI wallet on the same page. The AI wallet is separate from your shop balance.
+3. Top up your balance on the [Balance page](https://shop.opendata.best/pages/account/balance). The same balance pays for data file orders in the shop, and every account can claim a one-time US$1 free credit there (verified email needed).
 4. In n8n, create an **OpenData Best API** credential and paste the key. n8n checks the key with a free balance request when you save it.
 
 The key is sent as `Authorization: Bearer <key>` to `https://ai.opendata.best`.
@@ -31,7 +31,7 @@ The key is sent as `Authorization: Bearer <key>` to `https://ai.opendata.best`.
 | **Describe Source**   | Free                   | Lists a source's endpoints with their input fields and price.                                                                                                                                       |
 | **Collect Rows**      | Paid per delivered row | Starts a collection job on one endpoint with your arguments (JSON) and Max Rows (1–20). Waits up to 45 seconds by default. If the job is still running, the output has `done: false` and a `jobId`. |
 | **Get Job Results**   | Free to re-read        | Reads rows of an earlier job from an offset, 20 rows per call. Use it after Collect Rows returned `done: false`, or to page through results.                                                        |
-| **Get Account Usage** | Free                   | Shows your AI wallet balance and rows delivered in the last 24 hours.                                                                                                                               |
+| **Get Account Usage** | Free                   | Shows your OpenData balance and rows delivered in the last 24 hours.                                                                                                                                |
 
 Collect Rows and Get Job Results can output **one item per row** (default) or **one item with the job and a rows array**. The job view includes `status`, `rowCount`, `rowsBilled`, `chargedUsd`, `hasMore` and `nextOffset`.
 
@@ -39,12 +39,12 @@ The node has `usableAsTool` enabled, so an AI Agent node can search the catalog,
 
 ## Billing
 
-- Each delivered row is charged to your prepaid AI wallet at the price shown in the catalog.
+- Each delivered row is charged to your prepaid OpenData balance at the price shown in the catalog.
 - Zero-row results, input errors, source errors and timeouts are never charged. If a job stops partway, you pay only for the rows already delivered.
 - One Collect Rows call returns at most 20 rows per source.
 - **Every Collect Rows run starts a new collection job.** A workflow that runs Collect Rows on a schedule is charged on every run, so set Max Rows to what you need.
 - Re-reading rows you already paid for with Get Job Results is free.
-- When the wallet is too low, the node stops with a link to the top-up page, and nothing is charged.
+- When the balance is too low, the node stops with a link to the Balance page, and nothing is charged.
 
 ## Example
 
@@ -63,7 +63,8 @@ Use **Search Sources** and **Describe Source** first to find the source id, the 
 ## Resources
 
 - [n8n community nodes documentation](https://docs.n8n.io/integrations/#community-nodes)
-- [OpenData Best API keys and wallet](https://shop.opendata.best/pages/account/ai)
+- [OpenData Best API keys](https://shop.opendata.best/pages/account/ai)
+- [OpenData Best balance and top-up](https://shop.opendata.best/pages/account/balance)
 - [Live source catalog](https://ai.opendata.best/packs)
 
 ## License

@@ -159,7 +159,7 @@ test('Describe Source returns the source description from GET /v1/sources/{site}
 	assert.deepEqual(out[0].json, SOURCE);
 });
 
-test('Get Account Usage reads the AI wallet and adds dollar amounts', async () => {
+test('Get Account Usage reads the balance and adds dollar amounts', async () => {
 	const ctx = makeContext({ operation: 'getAccountUsage' }, () => ({
 		rowsDelivered24h: 3,
 		rowsReserved24h: 0,
@@ -299,7 +299,7 @@ test('invalid input is an input error and makes no request', async () => {
 	assert.equal(ctx.calls.length, 0);
 });
 
-test('402 points to the top-up page and says nothing was charged', async () => {
+test('402 points to the Balance page and says nothing was charged', async () => {
 	const ctx = makeContext(
 		{ operation: 'collectRows', site: 'jobs-one', endpoint: 'search', arguments: '{}' },
 		() => {
@@ -307,7 +307,7 @@ test('402 points to the top-up page and says nothing was charged', async () => {
 				error: {
 					code: 'insufficient_balance',
 					message: 'Balance too low.',
-					topUpUrl: 'https://shop.opendata.best/pages/account/ai',
+					topUpUrl: 'https://shop.opendata.best/pages/account/balance',
 				},
 			});
 		},
@@ -316,12 +316,45 @@ test('402 points to the top-up page and says nothing was charged', async () => {
 		assert.equal(e.constructor.name, 'NodeApiError');
 		assert.match(
 			e.message,
-			/Balance too low\. Top up at https:\/\/shop\.opendata\.best\/pages\/account\/ai\. Nothing was charged\./,
+			/Balance too low\. Top up at https:\/\/shop\.opendata\.best\/pages\/account\/balance\. Nothing was charged\./,
 		);
 		return true;
 	});
 });
 
+test('402 keeps the service message when it already has the link and the no-charge note', async () => {
+	const live =
+		'Not enough OpenData balance for this job. Nothing was charged. Top up at https://shop.opendata.best/pages/account/balance or ask for fewer rows (a smaller maxResults).';
+	const ctx = makeContext(
+		{ operation: 'collectRows', site: 'jobs-one', endpoint: 'search', arguments: '{}' },
+		() => {
+			throw httpError(402, {
+				error: {
+					code: 'insufficient_balance',
+					message: live,
+					topUpUrl: 'https://shop.opendata.best/pages/account/balance',
+				},
+			});
+		},
+	);
+	await assert.rejects(run(ctx), (e) => {
+		assert.equal(e.message, live);
+		return true;
+	});
+	const bare = makeContext(
+		{ operation: 'collectRows', site: 'jobs-one', endpoint: 'search', arguments: '{}' },
+		() => {
+			throw httpError(402, '');
+		},
+	);
+	await assert.rejects(run(bare), (e) => {
+		assert.equal(
+			e.message,
+			'Not enough OpenData balance for this job. Top up at https://shop.opendata.best/pages/account/balance. Nothing was charged.',
+		);
+		return true;
+	});
+});
 test('401 asks for a valid key; 5xx explains source billing; 404 keeps the server message', async () => {
 	let ctx = makeContext(
 		{ operation: 'collectRows', site: 'jobs-one', endpoint: 'search', arguments: '{}' },

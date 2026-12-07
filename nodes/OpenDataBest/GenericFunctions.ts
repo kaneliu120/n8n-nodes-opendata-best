@@ -10,6 +10,7 @@ import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 
 export const BASE_URL = 'https://ai.opendata.best';
 export const KEYS_URL = 'https://shop.opendata.best/pages/account/ai';
+export const BALANCE_URL = 'https://shop.opendata.best/pages/account/balance';
 export const MAX_ROWS_PER_CALL = 20;
 export const DEFAULT_ROWS = 5;
 
@@ -80,8 +81,11 @@ export const toApiError = (
 	if (status === 401) {
 		message = `OpenData Best rejected the API key. Check it or create a new one at ${KEYS_URL}.`;
 	} else if (status === 402) {
-		const topUp = typeof err.topUpUrl === 'string' ? err.topUpUrl : KEYS_URL;
-		message = `${serverMessage ?? 'Your AI wallet balance is too low.'} Top up at ${topUp}. Nothing was charged.`;
+		const topUp = typeof err.topUpUrl === 'string' ? err.topUpUrl : BALANCE_URL;
+		message = serverMessage ?? 'Not enough OpenData balance for this job.';
+		// The service's own message may already carry the top-up link and the no-charge note.
+		if (!message.includes(topUp)) message += ` Top up at ${topUp}.`;
+		if (!/nothing was charged/i.test(message)) message += ' Nothing was charged.';
 	} else if (status === 404) {
 		message =
 			notFoundMessage ?? serverMessage ?? 'Not found. Check the data source, endpoint or Job ID.';
