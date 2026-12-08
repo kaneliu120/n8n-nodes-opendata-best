@@ -79,7 +79,7 @@ export const toApiError = (
 	const serverMessage = typeof err.message === 'string' ? err.message : undefined;
 	let message: string;
 	if (status === 401) {
-		message = `OpenData Best rejected the API key. Check it or create a new one at ${KEYS_URL}.`;
+		message = `OpenData Shop rejected the API key. Check it or create a new one at ${KEYS_URL}.`;
 	} else if (status === 402) {
 		const topUp = typeof err.topUpUrl === 'string' ? err.topUpUrl : BALANCE_URL;
 		message = serverMessage ?? 'Not enough OpenData balance for this job.';
@@ -94,7 +94,7 @@ export const toApiError = (
 	} else if (status !== undefined && status >= 500) {
 		message = `${serverMessage ?? `The data source could not complete this request (HTTP ${status}).`} ${BILLING_NOTE} Try again later.`;
 	} else {
-		message = serverMessage ?? error.message ?? 'The request to OpenData Best failed.';
+		message = serverMessage ?? error.message ?? 'The request to OpenData Shop failed.';
 	}
 	return new NodeApiError(ctx.getNode(), error as JsonObject, {
 		message,

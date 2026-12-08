@@ -16,7 +16,7 @@ function makeContext(params, responder, { continueOnFail = false, items = [{ jso
 		},
 		getCurrentNodeParameter: (name) => params[name],
 		getNode: () => ({
-			name: 'OpenData Best',
+			name: 'OpenData Shop',
 			type: 'n8n-nodes-opendata-best.openDataBest',
 			typeVersion: 1,
 			parameters: {},

@@ -19,7 +19,7 @@ n8n-nodes-opendata-best
 1. Sign in or create an account on the [OpenData Shop API keys page](https://shop.opendata.best/pages/account/ai).
 2. Create a key. It starts with `odk_`.
 3. Top up your balance on the [Balance page](https://shop.opendata.best/pages/account/balance). The same balance pays for data file orders in the shop, and every account can claim a one-time US$1 free credit there (verified email needed).
-4. In n8n, create an **OpenData Best API** credential and paste the key. n8n checks the key with a free balance request when you save it.
+4. In n8n, create an **OpenData Shop API** credential and paste the key. n8n checks the key with a free balance request when you save it.
 
 The key is sent as `Authorization: Bearer <key>` to `https://ai.opendata.best`.
 
@@ -49,7 +49,7 @@ The node has `usableAsTool` enabled, so an AI Agent node can search the catalog,
 ## Example
 
 1. **Schedule Trigger**: once a day.
-2. **OpenData Best → Collect Rows**: choose a source and endpoint, set Arguments such as `{"query": "data engineer"}`, set Max Rows to 10.
+2. **OpenData Shop → Collect Rows**: choose a source and endpoint, set Arguments such as `{"query": "data engineer"}`, set Max Rows to 10.
 3. **Filter / Edit Fields**: keep the rows you care about.
 4. **Google Sheets** or **Slack**: store or send them.
 

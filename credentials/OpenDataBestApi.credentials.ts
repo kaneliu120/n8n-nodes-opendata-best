@@ -9,7 +9,7 @@ import type {
 export class OpenDataBestApi implements ICredentialType {
 	name = 'openDataBestApi';
 
-	displayName = 'OpenData Best API';
+	displayName = 'OpenData Shop API';
 
 	icon: Icon = {
 		light: 'file:../nodes/OpenDataBest/openDataBest.svg',
@@ -29,7 +29,7 @@ export class OpenDataBestApi implements ICredentialType {
 			required: true,
 			placeholder: 'odk_...',
 			description:
-				'Create a key (it starts with odk_) on the OpenData Best API keys page: https://shop.opendata.best/pages/account/ai. Rows you collect are charged to your prepaid OpenData balance.',
+				'Create a key (it starts with odk_) on the OpenData Shop API keys page: https://shop.opendata.best/pages/account/ai. Rows you collect are charged to your prepaid OpenData balance.',
 		},
 	];
 
@@ -55,7 +55,7 @@ export class OpenDataBestApi implements ICredentialType {
 				properties: {
 					value: 401,
 					message:
-						'OpenData Best rejected the API key. Create a new one at https://shop.opendata.best/pages/account/ai.',
+						'OpenData Shop rejected the API key. Create a new one at https://shop.opendata.best/pages/account/ai.',
 				},
 			},
 		],

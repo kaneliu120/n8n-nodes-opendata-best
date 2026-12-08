@@ -32,7 +32,7 @@ const show = (operation: string[]) => ({ displayOptions: { show: { operation } }
 
 export class OpenDataBest implements INodeType {
 	description: INodeTypeDescription = {
-		displayName: 'OpenData Best',
+		displayName: 'OpenData Shop',
 		name: 'openDataBest',
 		icon: { light: 'file:openDataBest.svg', dark: 'file:openDataBest.dark.svg' },
 		group: ['transform'],
@@ -41,7 +41,7 @@ export class OpenDataBest implements INodeType {
 		description:
 			'Find public web data sources and collect structured rows, billed per delivered row',
 		defaults: {
-			name: 'OpenData Best',
+			name: 'OpenData Shop',
 		},
 		usableAsTool: true,
 		inputs: [NodeConnectionTypes.Main],

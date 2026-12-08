@@ -1,7 +1,7 @@
 {
 	"name": "n8n-nodes-opendata-best",
 	"version": "1.0.0",
-	"description": "n8n node for OpenData Best: find public web data sources and collect structured rows, billed per delivered row",
+	"description": "n8n node for OpenData Shop: find public web data sources and collect structured rows, billed per delivered row",
 	"license": "MIT",
 	"homepage": "https://github.com/kaneliu120/n8n-nodes-opendata-best#readme",
 	"keywords": [
@@ -14,7 +14,7 @@
 		"ai-agent-tool"
 	],
 	"author": {
-		"name": "OpenData Best",
+		"name": "OpenData Shop",
 		"email": "kaneliu10@gmail.com"
 	},
 	"repository": {
