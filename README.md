@@ -1,6 +1,6 @@
 # n8n-nodes-opendata-best
 
-An [n8n](https://n8n.io/) community node for [OpenData Best](https://shop.opendata.best), a structured public web data API. Find a data source in the catalog, see which fields it takes, then collect rows into your workflow or give the node to an AI Agent as a tool.
+An [n8n](https://n8n.io/) community node for [OpenData Shop](https://shop.opendata.best), a structured public web data API. Find a data source in the catalog, see which fields it takes, then collect rows into your workflow or give the node to an AI Agent as a tool.
 
 The live list of sources is at https://ai.opendata.best/packs, or use the Search Sources operation.
 
@@ -16,7 +16,7 @@ n8n-nodes-opendata-best
 
 ## Credentials
 
-1. Sign in or create an account on the [OpenData Best API keys page](https://shop.opendata.best/pages/account/ai).
+1. Sign in or create an account on the [OpenData Shop API keys page](https://shop.opendata.best/pages/account/ai).
 2. Create a key. It starts with `odk_`.
 3. Top up your balance on the [Balance page](https://shop.opendata.best/pages/account/balance). The same balance pays for data file orders in the shop, and every account can claim a one-time US$1 free credit there (verified email needed).
 4. In n8n, create an **OpenData Best API** credential and paste the key. n8n checks the key with a free balance request when you save it.
@@ -63,8 +63,8 @@ Use **Search Sources** and **Describe Source** first to find the source id, the 
 ## Resources
 
 - [n8n community nodes documentation](https://docs.n8n.io/integrations/#community-nodes)
-- [OpenData Best API keys](https://shop.opendata.best/pages/account/ai)
-- [OpenData Best balance and top-up](https://shop.opendata.best/pages/account/balance)
+- [OpenData Shop API keys](https://shop.opendata.best/pages/account/ai)
+- [OpenData Shop balance and top-up](https://shop.opendata.best/pages/account/balance)
 - [Live source catalog](https://ai.opendata.best/packs)
 
 ## License
